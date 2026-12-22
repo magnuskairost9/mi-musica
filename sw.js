@@ -2,7 +2,7 @@
    - la app abre sin internet y las carátulas se guardan al verlas;
    - /stream/<canción> transmite el MP3 desde Drive mientras llega (con saltos de posición),
      o lo sirve desde las descargas del teléfono si ya está guardado. */
-const V = 'mimusica-v3';
+const V = 'mimusica-v4';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const COVERS = 'mimusica-covers';
 
@@ -85,6 +85,21 @@ async function stream(req, u) {
   return new Response(r.body, { status: r.status, headers: hd });
 }
 
+const OFFLINE = `<!DOCTYPE html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mi Música</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#121212;color:#fff;font:16px -apple-system,system-ui,sans-serif;text-align:center"><div><h2>Sin conexión</h2><p style="color:#b3b3b3">No se pudo abrir Mi Música. Revisa tu internet.</p><button onclick="location.reload()" style="margin-top:12px;padding:12px 28px;border:0;border-radius:24px;background:#1ed760;font-weight:700;font-size:16px">Reintentar</button></div></body></html>`;
+const after = (ms, v) => new Promise(r => setTimeout(() => r(v), ms));
+async function shell(e) {
+  const req = e.request, nav = req.mode === 'navigate';
+  const c = await caches.open(V);
+  const key = nav ? 'index.html' : req;
+  const net = fetch(req).then(r => { if (r.ok && r.type === 'basic' && !r.redirected) c.put(key, r.clone()); return r; });
+  e.waitUntil(net.catch(() => {}));
+  const hit = await c.match(key, { ignoreSearch: true }) || (nav ? await c.match('./') : null);
+  const fast = await Promise.race([net.catch(() => null), after(hit ? 2500 : 15000, null)]);
+  if (fast) return fast;
+  if (hit) return hit;
+  return nav ? new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) : Response.error();
+}
+
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
@@ -102,8 +117,8 @@ self.addEventListener('fetch', e => {
     }));
     return;
   }
-  if (u.origin !== location.origin) return;
-  // App: red primero (para recibir versiones nuevas) y copia guardada si no hay internet.
-  e.respondWith(fetch(e.request).then(r => { if (r.ok) { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); } return r; })
-    .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
+  if (u.origin !== location.origin || u.pathname.startsWith('/mock/')) return;
+  // App: red primero, pero si tarda más de 2.5 s (señal débil) se abre la copia guardada;
+  // la versión nueva se guarda en segundo plano para la próxima vez.
+  e.respondWith(shell(e));
 });
