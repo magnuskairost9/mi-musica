@@ -9,11 +9,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Mi Música">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="logo-marca.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <title>Mi Música</title>
 <style>
-:root{--bg:#121212;--bg2:#181818;--bg3:#232323;--hover:#2a2a2a;--line:#2e2e2e;--txt:#fff;--mut:#b3b3b3;--dim:#7a7a7a;--g:#1ed760;--nav:58px;--mini:64px;--safe:env(safe-area-inset-bottom,0px)}
+:root{--bg:#121212;--bg2:#181818;--bg3:#232323;--hover:#2a2a2a;--line:#2e2e2e;--txt:#fff;--mut:#b3b3b3;--dim:#7a7a7a;--g:#a98bff;--nav:58px;--mini:64px;--safe:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
@@ -111,6 +112,7 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border:0;border-radiu
 .ctl .ib{font-size:26px;width:48px;height:48px;color:#fff}
 .ctl .ib.on{color:var(--g)}
 .ctl .big{width:64px;height:64px;background:#fff;color:#000;font-size:32px}
+.brand{display:flex;align-items:center;gap:10px}.brand img{width:32px;height:32px;flex:none}
 .ib.spin i{display:block;width:22px;height:22px;border:2.5px solid rgba(255,255,255,.28);border-top-color:#fff;border-radius:50%;animation:rot .75s linear infinite}
 .ctl .big.spin i{width:30px;height:30px;border-color:rgba(0,0,0,.18);border-top-color:#000}
 @keyframes rot{to{transform:rotate(360deg)}}

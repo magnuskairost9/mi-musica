@@ -2,8 +2,8 @@
    - la app abre sin internet y las carátulas se guardan al verlas;
    - /stream/<canción> transmite el MP3 desde Drive mientras llega (con saltos de posición),
      o lo sirve desde las descargas del teléfono si ya está guardado. */
-const V = 'mimusica-v4';
-const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const V = 'mimusica-v5';
+const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'logo-marca.svg', 'favicon-32.png', 'apple-touch-icon.png'];
 const COVERS = 'mimusica-covers';
 
 self.addEventListener('install', e => {

@@ -595,7 +595,7 @@ function viewHome() {
     ['Descargadas', 'check', 140, '/dl'], ['Recién añadidas', 'clock', 30, '/new'], ['Mezcla aleatoria', 'shuffle', 210, null],
   ];
   const root = h('div', { class: 'view' },
-    h('div', { class: 'top' }, h('h1', {}, greet()), ib('gear', () => go('/settings'), '', 'Ajustes')),
+    h('div', { class: 'top' }, h('div', { class: 'brand' }, h('img', { src: 'logo-marca.svg', alt: 'Magnus Kairos' }), h('h1', {}, greet())), ib('gear', () => go('/settings'), '', 'Ajustes')),
     h('div', { class: 'quick' }, quick.map(([t, icn, hue, to]) => h('button', { class: 'q', on: { click: () => to ? go(to) : (ST.opt.shuffle || toggleShuffle(), playList(S, null, 'Mezcla aleatoria')) } }, h('i', { style: 'background:' + grad(hue) }, ic(icn)), h('b', {}, t)))),
     recents.length ? [h('div', { class: 'sec' }, h('h2', {}, 'Escuchado recientemente')), shelfCards(recents, 'Recientes')] : null,
     newest.length ? [h('div', { class: 'sec' }, h('h2', {}, 'Recién añadidas'), h('a', { href: '#/new' }, 'Ver todo')), shelfCards(newest, 'Recién añadidas')] : null,
@@ -764,7 +764,7 @@ const folderIdFrom = v => { const m = v.match(/folders\/([\w-]+)/) || v.match(/[
 function viewSetup(msg) {
   const cid = h('input', { type: 'text', placeholder: '123456789-abc….apps.googleusercontent.com', value: ST.cfg.clientId || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
   const fol = h('input', { type: 'text', placeholder: 'https://drive.google.com/drive/folders/…', value: ST.cfg.folderId ? 'https://drive.google.com/drive/folders/' + ST.cfg.folderId : '', autocapitalize: 'off', autocomplete: 'off' });
-  return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Conecta tu Drive')),
+  return h('div', { class: 'view' }, h('div', { class: 'top' }, h('div', { class: 'brand' }, h('img', { src: 'logo-marca.svg', alt: '' }), h('h1', {}, 'Conecta tu Drive'))),
     h('p', { class: 'note' }, 'Esta app lee tu música directamente de tu Google Drive y te deja descargarla al teléfono. Se configura una sola vez: la app lo guarda en este teléfono.'),
     msg && h('p', { style: 'color:#ff8a80' }, msg),
     h('label', { class: 'field' }, h('span', {}, 'ID de cliente de Google'), cid),
@@ -781,7 +781,7 @@ function viewSetup(msg) {
 // Pantalla para entrar a Google. Nunca se redirige sola: en iPhone eso sacaba de la app.
 function viewLogin(msg) {
   const code = h('input', { type: 'text', placeholder: 'Pega aquí el código', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
-  return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Mi Música'), ib('gear', () => go('/settings'), '', 'Ajustes')),
+  return h('div', { class: 'view' }, h('div', { class: 'top' }, h('div', { class: 'brand' }, h('img', { src: 'logo-marca.svg', alt: '' }), h('h1', {}, 'Mi Música')), ib('gear', () => go('/settings'), '', 'Ajustes')),
     h('p', { class: 'note' }, permanent() ? 'Entra con tu cuenta de Google una vez; después la sesión se mantiene abierta en este teléfono.' : 'Entra con tu cuenta de Google para cargar tu música.'),
     msg && h('p', { style: 'color:#ff8a80' }, msg),
     h('button', { class: 'btn', on: { click: reconnect } }, 'Entrar con Google'),
