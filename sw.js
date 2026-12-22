@@ -2,7 +2,7 @@
    - la app abre sin internet y las carátulas se guardan al verlas;
    - /stream/<canción> transmite el MP3 desde Drive mientras llega (con saltos de posición),
      o lo sirve desde las descargas del teléfono si ya está guardado. */
-const V = 'mimusica-v2';
+const V = 'mimusica-v3';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const COVERS = 'mimusica-covers';
 
@@ -21,8 +21,9 @@ const db = () => dbp || (dbp = new Promise((res, rej) => {
   r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); dbp = null; }; res(r.result); };
   r.onerror = () => { dbp = null; rej(r.error); };
 }));
-const dget = (store, k) => db().then(d => new Promise((res, rej) => { const q = d.transaction(store).objectStore(store).get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
-const dput = (store, k, v) => db().then(d => new Promise((res, rej) => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }));
+const dbq = () => Promise.race([db(), new Promise((_, rej) => setTimeout(() => rej(new Error('idb ocupada')), 3000))]);
+const dget = (store, k) => dbq().then(d => new Promise((res, rej) => { const q = d.transaction(store).objectStore(store).get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }));
+const dput = (store, k, v) => dbq().then(d => new Promise((res, rej) => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(v, k); t.oncomplete = res; t.onerror = () => rej(t.error); }));
 
 /* ---- sesión: el service worker también renueva el token si hace falta ---- */
 let AUTH = null, refreshing = null;

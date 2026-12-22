@@ -76,10 +76,14 @@ const idb = (() => {
   const open = () => p || (p = new Promise((res, rej) => {
     const r = indexedDB.open('mi-musica', 2);
     r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs'); if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv'); };
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
+    r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); p = null; }; res(r.result); };
+    r.onerror = () => { p = null; rej(r.error); };
+    // Otra ventana con la versión anterior abierta impide actualizar la base: avisar en vez de quedarse en negro.
+    r.onblocked = () => toast('Cierra las otras ventanas de Mi Música (o reinicia la app) para terminar de actualizar', null, 8000);
   }));
-  const tx = async (mode, fn, store = 'blobs') => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction(store, mode); const rq = fn(t.objectStore(store)); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
+  // Nunca esperar más de 3 s a la base de datos: la app abre aunque esté bloqueada.
+  const ready = () => Promise.race([open(), sleep(3000).then(() => { throw new Error('base de datos ocupada'); })]);
+  const tx = async (mode, fn, store = 'blobs') => { const db = await ready(); return new Promise((res, rej) => { const t = db.transaction(store, mode); const rq = fn(t.objectStore(store)); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
   return {
     get: k => tx('readonly', s => s.get(k)), put: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)), keys: () => tx('readonly', s => s.getAllKeys()), clear: () => tx('readwrite', s => s.clear()),
     kget: k => tx('readonly', s => s.get(k), 'kv'), kput: (k, v) => tx('readwrite', s => s.put(v, k), 'kv'), kdel: k => tx('readwrite', s => s.delete(k), 'kv'),
