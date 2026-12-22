@@ -58,6 +58,7 @@ const ICONS = {
   x: 'M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z',
   moon: 'M12.3 3a9 9 0 1 0 8.7 11.5A7.5 7.5 0 0 1 12.3 3z',
   gear: 'M19.4 13a7.8 7.8 0 0 0 0-2l2.1-1.6-2-3.4-2.5 1a7.4 7.4 0 0 0-1.7-1L14.9 3h-4l-.4 3a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.4L6.6 11a7.8 7.8 0 0 0 0 2l-2.1 1.6 2 3.4 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 3h4l.4-3a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.4zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z',
+  folder: 'M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8z',
   trash: 'M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-3.3 0-8 1.7-8 5v1h16v-1c0-3.3-4.7-5-8-5z',
   note: 'M12 3v10.55A4 4 0 1 0 14 17V7h4V3z',
@@ -65,19 +66,24 @@ const ICONS = {
   speed: 'M20.4 8.3A10 10 0 0 0 4 9.6L2.5 8.3l-1 1.5L4 12a10 10 0 1 0 16.4-3.7zM12 20a8 8 0 0 1-8-8l.1-1.2 6.4 5.3a2 2 0 1 0 1.3-1.5L5.6 8.2A8 8 0 1 1 12 20z',
 };
 const ic = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', ICONS[n]); s.append(p); return s; };
+const spinBtn = (cls = '') => h('button', { class: 'ib spin ' + cls, 'aria-label': 'Cargando', on: { click: e => { e.stopPropagation(); toggle(); } } }, h('i'));
 const ib = (n, fn, cls = '', label = '') => h('button', { class: 'ib ' + cls, on: { click: e => { e.stopPropagation(); fn(e); } }, 'aria-label': label || n }, ic(n));
 
 /* ---------- almacenamiento ---------- */
+// 'blobs': canciones descargadas · 'kv': configuración y sesión (las lee también el service worker).
 const idb = (() => {
   let p;
   const open = () => p || (p = new Promise((res, rej) => {
-    const r = indexedDB.open('mi-musica', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('blobs');
+    const r = indexedDB.open('mi-musica', 2);
+    r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs'); if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv'); };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   }));
-  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('blobs', mode); const rq = fn(t.objectStore('blobs')); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
-  return { get: k => tx('readonly', s => s.get(k)), put: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)), keys: () => tx('readonly', s => s.getAllKeys()), clear: () => tx('readwrite', s => s.clear()) };
+  const tx = async (mode, fn, store = 'blobs') => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction(store, mode); const rq = fn(t.objectStore(store)); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
+  return {
+    get: k => tx('readonly', s => s.get(k)), put: (k, v) => tx('readwrite', s => s.put(v, k)), del: k => tx('readwrite', s => s.delete(k)), keys: () => tx('readonly', s => s.getAllKeys()), clear: () => tx('readwrite', s => s.clear()),
+    kget: k => tx('readonly', s => s.get(k), 'kv'), kput: (k, v) => tx('readwrite', s => s.put(v, k), 'kv'), kdel: k => tx('readwrite', s => s.delete(k), 'kv'),
+  };
 })();
 
 const ST = {
@@ -89,25 +95,47 @@ const ST = {
   off: new Set(),
   offsz: LS.get('offsz', {}),
 };
+// La configuración se guarda dos veces (localStorage + IndexedDB) y se pide almacenamiento persistente,
+// para que el iPhone no la borre y no haya que volver a escribir el ID y la carpeta.
+function saveCfg(c) {
+  ST.cfg = c; LS.set('cfg', c); idb.kput('cfg', c).catch(() => {});
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
 const saveFav = () => LS.set('fav', [...ST.fav]);
 const savePls = () => LS.set('pls', ST.pls);
 const saveOpt = () => LS.set('opt', ST.opt);
 
-/* ---------- autenticación (OAuth 2.0 implícito, solo lectura de Drive) ---------- */
-let TOK = LS.get('tok', null);
+/* ---------- autenticación ----------
+   Con secreto de cliente: flujo de código + PKCE, Google entrega un token de renovación y la sesión
+   queda abierta (se renueva sola, sin salir de la app). Sin secreto: flujo implícito de 1 hora. */
+let TOK = LS.get('tok', null); // { a: token de acceso, exp, r: token de renovación }
 const REDIR = location.origin + location.pathname;
 const apiBase = () => ST.cfg.apiBase || 'https://www.googleapis.com/drive/v3';
-function authUrl(prompt, state) {
-  const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-  const q = { client_id: ST.cfg.clientId, redirect_uri: REDIR, response_type: 'token', scope: SCOPE, state, include_granted_scopes: 'true' };
+const AUTH_EP = () => ST.cfg.authBase || 'https://accounts.google.com/o/oauth2/v2/auth';
+const TOKEN_EP = () => ST.cfg.tokenUrl || 'https://oauth2.googleapis.com/token';
+const permanent = () => !!ST.cfg.secret;
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function postSW(m) { const c = navigator.serviceWorker && navigator.serviceWorker.controller; if (c) c.postMessage(m); }
+function setTok(t) {
+  TOK = t;
+  if (t) { LS.set('tok', t); idb.kput('auth', t).catch(() => {}); } else { LS.del('tok'); idb.kdel('auth').catch(() => {}); }
+  postSW({ auth: t });
+}
+function authUrl(prompt, state, extra) {
+  const u = new URL(AUTH_EP());
+  const q = { client_id: ST.cfg.clientId, redirect_uri: REDIR, response_type: 'token', scope: SCOPE, state, include_granted_scopes: 'true', ...(extra || {}) };
   if (prompt) q.prompt = prompt;
   if (ST.cfg.hint) q.login_hint = ST.cfg.hint;
   u.search = new URLSearchParams(q);
   return u.toString();
 }
-function loginRedirect(prompt) {
+async function loginRedirect(prompt) {
   const st = uid(); LS.set('oauth_state', st); LS.set('oauth_ts', Date.now());
-  location.href = authUrl(prompt, st);
+  if (!permanent()) { location.href = authUrl(prompt, st); return; }
+  const ver = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  const ch = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ver)));
+  LS.set('pkce', ver); await idb.kput('pkce', ver).catch(() => {});
+  location.href = authUrl(prompt || 'consent', st, { response_type: 'code', access_type: 'offline', code_challenge: ch, code_challenge_method: 'S256' });
 }
 function parseHashToken() {
   const hs = new URLSearchParams(location.hash.slice(1));
@@ -115,6 +143,19 @@ function parseHashToken() {
   if (!hs.get('access_token')) return null;
   if (hs.get('state') !== LS.get('oauth_state', null)) return { err: 'state' };
   return { tok: { a: hs.get('access_token'), exp: Date.now() + (Number(hs.get('expires_in') || 3600) - 60) * 1000 } };
+}
+async function tokenReq(params) {
+  const r = await fetch(TOKEN_EP(), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: ST.cfg.clientId, client_secret: ST.cfg.secret, ...params }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error_description || j.error || ('Google ' + r.status)); e.code = j.error || ''; throw e; }
+  return j;
+}
+const tokFrom = (j, oldR) => ({ a: j.access_token, exp: Date.now() + (Number(j.expires_in || 3600) - 60) * 1000, r: j.refresh_token || oldR || '' });
+async function exchangeCode(code) {
+  const ver = LS.get('pkce', null) || await idb.kget('pkce').catch(() => null);
+  const j = await tokenReq({ grant_type: 'authorization_code', code: code.trim(), redirect_uri: REDIR, ...(ver ? { code_verifier: ver } : {}) });
+  LS.del('pkce'); idb.kdel('pkce').catch(() => {});
+  setTok(tokFrom(j, TOK && TOK.r));
 }
 function silentRefresh() {
   return new Promise((res, rej) => {
@@ -130,16 +171,26 @@ function silentRefresh() {
 }
 let refreshing = null;
 function refreshToken() {
-  if (ST.cfg.demo) { TOK = { a: 'demo', exp: Date.now() + 36e5 }; return Promise.resolve(); }
-  if (!refreshing) refreshing = silentRefresh().then(t => { TOK = t; LS.set('tok', t); }).finally(() => { refreshing = null; });
+  if (ST.cfg.demo) { TOK = { a: 'demo', exp: Date.now() + 36e5 }; postSW({ auth: TOK }); return Promise.resolve(); }
+  if (!refreshing) refreshing = (async () => {
+    if (TOK && TOK.r && permanent()) {
+      try { setTok(tokFrom(await tokenReq({ grant_type: 'refresh_token', refresh_token: TOK.r }), TOK.r)); }
+      catch (e) { if (e.code === 'invalid_grant') setTok(null); throw e; }
+    } else if (permanent()) throw new Error('login'); // falta entrar una vez con Google
+    else setTok(await silentRefresh());
+  })().finally(() => { refreshing = null; });
   return refreshing;
 }
 async function ensureToken() {
   if (ST.cfg.demo && !TOK) TOK = { a: 'demo', exp: Date.now() + 36e5 };
   if (!TOK || TOK.exp < Date.now() + 30000) {
-    try { await refreshToken(); } catch (e) { needLogin(); throw new Error('login'); }
+    try { await refreshToken(); } catch (e) { if (navigator.onLine) needLogin(); throw new Error(navigator.onLine ? 'login' : 'sin conexión'); }
   }
 }
+// Renueva el token antes de que caduque, para que cambiar de canción nunca espere a Google.
+const keepAlive = () => { if (TOK && TOK.r && permanent() && navigator.onLine && TOK.exp - Date.now() < 5 * 60e3) refreshToken().catch(() => {}); };
+setInterval(keepAlive, 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAlive(); });
 let loginToastShown = 0;
 function needLogin() {
   if (Date.now() - loginToastShown < 20000) return; loginToastShown = Date.now();
@@ -149,7 +200,7 @@ async function dfetch(url, opt = {}) {
   await ensureToken();
   const go = () => fetch(url, { ...opt, headers: { ...(opt.headers || {}), Authorization: 'Bearer ' + TOK.a } });
   let r = await go();
-  if (r.status === 401) { TOK = null; await ensureToken(); r = await go(); }
+  if (r.status === 401) { TOK = { ...TOK, exp: 0 }; await ensureToken(); r = await go(); }
   if (!r.ok) throw new Error('Drive ' + r.status);
   return r;
 }
@@ -175,7 +226,7 @@ function buildSongs(files, cat) {
     const s = c
       ? { a: c[0], t: c[1], g: c[2], s: c[3], e: c[4], m: c[5] || [], i: c[6], p: c[7], d: c[8] || 0, col: 'Recomendadas' }
       : { a: p.a, t: p.t, g: '', s: '', e: '', m: [], i: '', p: '', d: 0, col: 'Me gustas' };
-    s.id = f.id; s.yt = p.yt; s.k = p.yt || f.id; s.sz = Number(f.size || 0);
+    s.id = f.id; s.yt = p.yt; s.k = p.yt || f.id; s.sz = Number(f.size || 0); s.mime = f.mimeType || '';
     s.mt = Date.parse(f.createdTime || f.modifiedTime || 0) || 0;
     out.push(s);
   }
@@ -228,11 +279,16 @@ function memPut(k, blob) {
   MEM.delete(k); MEM.set(k, { blob, url: null });
   while (MEM.size > 5) { const [kk, v] = MEM.entries().next().value; if (kk === (cur() || {}).k) { MEM.delete(kk); MEM.set(kk, v); break; } if (v.url) URL.revokeObjectURL(v.url); MEM.delete(kk); }
 }
-async function blobFor(s) {
-  if (MEM.has(s.k)) return MEM.get(s.k).blob;
-  if (ST.off.has(s.k)) { const b = await idb.get(s.k); if (b) { memPut(s.k, b); return b; } ST.off.delete(s.k); }
-  const r = await dfetch(api('/files/' + s.id, { alt: 'media' }));
-  const b = await r.blob(); memPut(s.k, b); return b;
+const INFL = new Map(); // descargas en curso, para no bajar la misma canción dos veces a la vez
+function blobFor(s, signal) {
+  if (MEM.has(s.k)) return Promise.resolve(MEM.get(s.k).blob);
+  if (INFL.has(s.k)) return INFL.get(s.k);
+  const p = (async () => {
+    if (ST.off.has(s.k)) { const b = await idb.get(s.k); if (b) { memPut(s.k, b); return b; } ST.off.delete(s.k); }
+    const r = await dfetch(api('/files/' + s.id, { alt: 'media' }), signal ? { signal } : {});
+    const b = await r.blob(); memPut(s.k, b); return b;
+  })().finally(() => INFL.delete(s.k));
+  INFL.set(s.k, p); return p;
 }
 const urlFor = (s) => { const m = MEM.get(s.k); if (!m.url) m.url = URL.createObjectURL(m.blob); return m.url; };
 async function saveOffline(s) {
@@ -289,29 +345,69 @@ function playList(list, idx, ctxName) {
   }
   Q.list = l; Q.ctx = ctxName || ''; playAt(idx || 0);
 }
-async function playAt(pos) {
-  const s = Q.list[pos]; if (!s) return;
-  Q.pos = pos; const my = ++PID; syncUI(); saveQ();
-  try {
-    await blobFor(s);
-    if (my !== PID) return;
-    AU.src = urlFor(s); AU.playbackRate = ST.opt.speed;
-    await AU.play(); failRun = 0;
-    ST.rec = [s.k, ...ST.rec.filter(k => k !== s.k)].slice(0, 40); LS.set('rec', ST.rec);
-    setMedia(s); prefetchNext();
-  } catch (e) {
-    if (my !== PID) return;
-    if (e.name === 'NotAllowedError') { syncUI(); return; }
-    console.warn(e);
-    failRun++;
-    toast(navigator.onLine ? 'No se pudo cargar “' + s.t + '”' : 'Sin conexión: “' + s.t + '” no está descargada');
-    if (failRun < 4 && Q.pos < Q.list.length - 1) { await sleep(900); if (my === PID) playAt(Q.pos + 1); } else { failRun = 0; syncUI(); }
+/* Arranque inmediato: la fuente se asigna y play() se llama dentro del mismo toque (iPhone lo exige).
+   El service worker transmite la canción desde Drive mientras llega, o la sirve desde las descargas.
+   Si no hay service worker, se baja completa como antes. */
+let LOADING = null, noStream = 0, PF = null, ATT = 0, lastFail = 0;
+const canStream = () => !!(navigator.serviceWorker && navigator.serviceWorker.controller) && noStream < 2 && !ST.cfg.noStream;
+const streamUrl = s => `stream/${encodeURIComponent(s.k)}?id=${encodeURIComponent(s.id)}&sz=${s.sz || 0}&mt=${encodeURIComponent(s.mime || '')}`;
+const playable = s => navigator.onLine || ST.off.has(s.k) || MEM.has(s.k);
+function playAt(pos, opt = {}) {
+  let s = Q.list[pos]; if (!s) return;
+  if (!playable(s)) { // sin internet: salta a la siguiente canción descargada
+    const j = Q.list.findIndex((x, i) => i > pos && playable(x));
+    toast('Sin conexión: “' + s.t + '” no está descargada');
+    if (j < 0) { Q.pos = pos; AU.pause(); syncUI(); return; }
+    pos = j; s = Q.list[pos];
   }
+  Q.pos = pos; const my = ++PID; LOADING = s.k; Q.resumeAt = 0;
+  if (PF && PF.k !== s.k) { PF.ctl.abort(); PF = null; }
+  saveQ(opt.at || 0); syncUI();
+  if (MEM.has(s.k)) return start(urlFor(s), s, my, opt, 'mem');
+  if (canStream()) return start(streamUrl(s), s, my, opt, 'stream');
+  AU.pause();
+  blobFor(s).then(() => { if (my === PID) start(urlFor(s), s, my, opt, 'mem'); }).catch(e => fail(e, s, my, -my));
 }
+function start(src, s, my, opt, mode) {
+  const att = ++ATT; AU.dataset.mode = mode; AU.dataset.k = s.k; AU.dataset.att = att;
+  AU.src = src; AU.playbackRate = ST.opt.speed;
+  if (opt.at) AU.addEventListener('loadedmetadata', () => { if (my === PID) AU.currentTime = opt.at; }, { once: true });
+  AU.play().then(() => {
+    if (my !== PID) return;
+    failRun = 0; if (mode === 'stream') noStream = 0;
+    ST.rec = [s.k, ...ST.rec.filter(k => k !== s.k)].slice(0, 40); LS.set('rec', ST.rec);
+    setMedia(s);
+  }).catch(e => {
+    if (my !== PID || e.name === 'AbortError') return;
+    if (e.name === 'NotAllowedError') { LOADING = null; syncUI(); return; } // el navegador pide tocar ▶
+    fail(e, s, my, att);
+  });
+}
+// Error de carga: si fallaba la transmisión, reintenta bajándola completa; si no, pasa a la siguiente.
+AU.addEventListener('error', () => {
+  const s = cur(); if (!s || AU.dataset.k !== s.k) return;
+  fail(new Error('audio ' + (AU.error && AU.error.code)), s, PID, +AU.dataset.att);
+});
+async function fail(e, s, my, att) {
+  if (my !== PID || att === lastFail) return; // play() y el evento error avisan del mismo fallo
+  lastFail = att;
+  console.warn('reproducción', e);
+  if (AU.dataset.mode === 'stream' && AU.dataset.k === s.k && navigator.onLine) {
+    noStream++; AU.dataset.mode = 'retry';
+    try { if (TOK && TOK.exp < Date.now() + 60e3) await refreshToken(); await blobFor(s); if (my === PID) start(urlFor(s), s, my, {}, 'mem'); return; }
+    catch (e2) { if (my !== PID) return; e = e2; }
+  }
+  failRun++; LOADING = null;
+  toast(navigator.onLine ? (e.message === 'login' ? 'Reconecta tu cuenta de Google para seguir' : 'No se pudo cargar “' + s.t + '”') : 'Sin conexión: “' + s.t + '” no está descargada');
+  if (e.message !== 'login' && failRun < 4 && Q.pos < Q.list.length - 1) { await sleep(700); if (my === PID) playAt(Q.pos + 1); } else { failRun = 0; syncUI(); }
+}
+AU.addEventListener('playing', () => { if (LOADING) { LOADING = null; syncUI(); } });
+AU.addEventListener('waiting', () => { const s = cur(); if (s && !LOADING && !AU.paused) { LOADING = s.k; syncUI(); } });
+// Precarga la siguiente cuando la actual ya lleva un rato sonando (así no le roba internet al arranque).
 function prefetchNext() {
-  const n = Q.list[Q.pos + 1]; if (!n || MEM.has(n.k)) return;
-  if (!ST.off.has(n.k) && !navigator.onLine) return;
-  blobFor(n).catch(() => {});
+  const n = Q.list[Q.pos + 1]; if (!n || MEM.has(n.k) || ST.off.has(n.k) || !navigator.onLine || (PF && PF.k === n.k)) return;
+  const ctl = new AbortController(); PF = { k: n.k, ctl };
+  blobFor(n, ctl.signal).catch(() => {}).finally(() => { if (PF && PF.k === n.k) PF = null; });
 }
 function next(auto) {
   if (!Q.list.length) return;
@@ -326,8 +422,9 @@ function prev() {
 }
 function toggle() {
   if (!cur()) return;
-  if (!AU.src) { playAt(Q.pos); if (Q.resumeAt) { const t = Q.resumeAt; Q.resumeAt = 0; AU.addEventListener('loadedmetadata', () => { AU.currentTime = t; }, { once: true }); } return; }
-  AU.paused ? AU.play() : AU.pause();
+  if (!AU.src || AU.dataset.k !== cur().k) { playAt(Q.pos, { at: Q.resumeAt || 0 }); return; }
+  if (AU.paused) AU.play().catch(() => {}); else { AU.pause(); LOADING = null; }
+  syncUI();
 }
 function toggleShuffle() {
   ST.opt.shuffle = !ST.opt.shuffle; saveOpt();
@@ -338,7 +435,7 @@ function cycleRepeat() { ST.opt.repeat = (ST.opt.repeat + 1) % 3; saveOpt(); syn
 function addNext(s) { if (!cur()) { playList([s], 0); return; } Q.list.splice(Q.pos + 1, 0, s); toast('Se reproducirá a continuación'); saveQ(); }
 function addQueue(s) { if (!cur()) { playList([s], 0); return; } Q.list.push(s); toast('Añadida a la cola'); saveQ(); }
 const toggleFav = s => { ST.fav.has(s.k) ? ST.fav.delete(s.k) : ST.fav.add(s.k); saveFav(); syncUI(); };
-function saveQ() { LS.set('q', { ks: Q.list.map(s => s.k), pos: Q.pos, t: AU.currentTime || 0 }); }
+function saveQ(t) { LS.set('q', { ks: Q.list.map(s => s.k), pos: Q.pos, t: t != null ? t : (AU.currentTime || 0) }); }
 function restoreQ() {
   const q = LS.get('q', null); if (!q) return;
   Q.list = q.ks.map(k => LIB.byK.get(k)).filter(Boolean);
@@ -363,6 +460,7 @@ AU.addEventListener('ended', () => { if (sleepEnd === -1) { sleepEnd = 0; AU.pau
 AU.addEventListener('play', syncUI); AU.addEventListener('pause', () => { syncUI(); saveQ(); });
 AU.addEventListener('timeupdate', () => {
   const d = AU.duration || (cur() && cur().d * 60) || 0, t = AU.currentTime;
+  if (t > 15 && !AU.paused) prefetchNext();
   const mi = $('#mini .bar i'); if (mi) mi.style.width = d ? (100 * t / d) + '%' : '0';
   const sk = $('#now input[type=range]'); if (sk && !seeking) { sk.max = d || 0; sk.value = t; sk.style.setProperty('--p', d ? (100 * t / d) + '%' : '0%'); }
   const a = $('#now .t1'), b = $('#now .t2'); if (a) a.textContent = fmt(t); if (b) b.textContent = fmt(d);
@@ -422,7 +520,11 @@ function pickPlaylist(s) {
 const main = $('#main');
 function go(path) { location.hash = '#' + path; }
 function songRow(s, list, i, ctx) {
-  const row = h('div', { class: 'row', 'data-k': s.k, on: { click: () => playList(list(), i, ctx.name) } },
+  const tap = () => {
+    if (cur() && cur().k === s.k && AU.dataset.k === s.k) { AU.paused ? toggle() : openNow(); return; }
+    if (ctx.queue) playAt(i); else playList(list(), i, ctx.name);
+  };
+  const row = h('div', { class: 'row', 'data-k': s.k, on: { click: tap } },
     cover(s),
     h('div', { class: 't' }, h('b', {}, s.t), h('span', {}, ST.off.has(s.k) && h('em', { class: 'od', style: 'font-style:normal;display:flex' }, ic('check')), s.a)),
     ib('more', () => songMenu(s, ctx), '', 'Más opciones'));
@@ -461,7 +563,7 @@ function collView(o) {
       dlBtn, ib('shuffle', () => { toggleShuffle(); render(); }, ST.opt.shuffle ? 'on' : '', 'Aleatorio'),
       o.menu && ib('more', o.menu, '', 'Más'),
       h('button', { class: 'play', 'aria-label': 'Reproducir', on: { click: () => playList(visible(), ST.opt.shuffle ? null : 0, o.title) } }, ic('play'))),
-    subs.length > 1 ? chipBox : null,
+    subs.length > 1 ? chipBox : "",
     h('div', { style: 'display:flex;justify-content:flex-end;margin:2px 0 6px' }, sortSel),
     listBox);
   if (o.manual) { /* sort manual */ }
@@ -556,12 +658,70 @@ function viewPlaylist(id) {
       { icon: 'trash', label: 'Eliminar playlist', fn: () => { if (confirm('¿Eliminar “' + p.name + '”?')) { ST.pls = ST.pls.filter(x => x.id !== p.id); savePls(); go('/lib'); } } }] }),
   });
 }
+/* ---------- carpetas: la biblioteca acomodada como un explorador (sin mover nada en Drive) ---------- */
+const NOCAT = 'Sin clasificar';
+const letterOf = a => { const c = norm(a).replace(/^(the|los|las|la|el|les)\s+/, '').charAt(0).toUpperCase(); return /[A-Z]/.test(c) ? c : '#'; };
+const FOLD = {
+  genero: { name: 'Géneros', icon: 'note', hue: 150, lv: [s => s.g || NOCAT, s => s.s || NOCAT] },
+  artista: { name: 'Artistas A–Z', icon: 'user', hue: 260, lv: [s => letterOf(s.a), s => s.a], alpha: true },
+  decada: { name: 'Décadas', icon: 'clock', hue: 30, lv: [s => s.e || NOCAT, s => s.g || NOCAT], order: DEC },
+  momento: { name: 'Momentos', icon: 'moon', hue: 200, lv: [s => (s.m && s.m.length ? s.m : [NOCAT]), s => s.g || NOCAT] },
+  idioma: { name: 'Idiomas', icon: 'speed', hue: 330, lv: [s => s.i || NOCAT, s => s.g || NOCAT] },
+  pais: { name: 'Países', icon: 'home', hue: 90, lv: [s => s.p || NOCAT, s => s.a] },
+  coleccion: { name: 'Colecciones', icon: 'heartf', hue: 280, lv: [s => s.col || NOCAT, s => s.g || NOCAT] },
+};
+const vals = (f, s) => { const v = f(s); return Array.isArray(v) ? v : [v]; };
+function groupBy(list, f) { const m = new Map(); for (const s of list) for (const v of vals(f, s)) { if (!m.has(v)) m.set(v, []); m.get(v).push(s); } return m; }
+function sortGroups(m, fd) {
+  const e = [...m];
+  if (fd.order) return e.sort((a, b) => (fd.order.indexOf(a[0]) + 1 || 99) - (fd.order.indexOf(b[0]) + 1 || 99));
+  if (fd.alpha) return e.sort((a, b) => (a[0] === '#') - (b[0] === '#') || a[0].localeCompare(b[0], 'es'));
+  return e.sort((a, b) => (a[0] === NOCAT) - (b[0] === NOCAT) || b[1].length - a[1].length);
+}
+const fpath = (...p) => '/f/' + p.map(encodeURIComponent).join('/');
+function folderHead(title, kicker, songs, hue, icon) {
+  const nOff = songs.filter(s => ST.off.has(s.k)).length;
+  return [
+    h('div', { class: 'hero', style: `background:linear-gradient(hsl(${hue} 55% 34%),var(--bg))` },
+      h('button', { class: 'bk', on: { click: () => history.back() }, 'aria-label': 'Volver' }, ic('back')),
+      h('div', { class: 'cvb', style: 'background:' + grad(hue) }, ic(icon || 'folder')),
+      h('div', {}, h('p', {}, kicker), h('h1', {}, title), h('p', {}, songs.length + ' canciones' + (nOff ? ' · ' + nOff + ' sin conexión' : '')))),
+    h('div', { class: 'acts' },
+      ib('dl', () => downloadMany(songs, title), nOff === songs.length ? 'on' : '', 'Descargar todo'),
+      ib('shuffle', () => { toggleShuffle(); render(); }, ST.opt.shuffle ? 'on' : '', 'Aleatorio'),
+      h('span'),
+      h('button', { class: 'play', 'aria-label': 'Reproducir', on: { click: () => playList(songs, ST.opt.shuffle ? null : 0, title) } }, ic('play'))),
+  ];
+}
+function viewFolders(parts) {
+  const [scheme, v1, v2] = parts.slice(1);
+  const fd = FOLD[scheme];
+  if (!fd) {
+    return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Carpetas')),
+      h('p', { class: 'note' }, 'Tu música acomodada en carpetas. Cada carpeta se puede reproducir o descargar completa.'),
+      Object.entries(FOLD).map(([k, f]) => listItem('folder', f.hue, f.name, groupBy(LIB.songs, f.lv[0]).size + ' carpetas', () => go(fpath(k)))));
+  }
+  if (v1 == null) {
+    const g = sortGroups(groupBy(LIB.songs, fd.lv[0]), fd);
+    return h('div', { class: 'view' }, h('div', { class: 'top' }, ib('back', () => history.back(), '', 'Volver'), h('h1', {}, fd.name), h('span')),
+      g.map(([k, l]) => listItem('folder', hash(k) % 360, k, l.length + ' canciones', () => go(fpath(scheme, k)))));
+  }
+  const inV1 = LIB.songs.filter(s => vals(fd.lv[0], s).includes(v1));
+  if (v2 == null) {
+    const g = sortGroups(groupBy(inV1, fd.lv[1]), fd.alpha ? fd : {});
+    if (g.length <= 1) return collView({ title: v1, kicker: fd.name, songs: inV1, hue: hash(v1) % 360, icon: 'folder' });
+    return h('div', { class: 'view' }, folderHead(v1, fd.name, inV1, hash(v1) % 360, 'folder'),
+      h('div', { class: 'sec' }, h('h2', {}, g.length + ' carpetas')),
+      g.map(([k, l]) => listItem('folder', hash(k) % 360, k, l.length + ' canciones', () => go(fpath(scheme, v1, k)))));
+  }
+  return collView({ title: v2, kicker: fd.name + ' › ' + v1, songs: inV1.filter(s => vals(fd.lv[1], s).includes(v2)), hue: hash(v2) % 360, icon: 'folder' });
+}
 function viewQueue() {
   const up = Q.list.slice(Q.pos + 1);
   return h('div', { class: 'view' }, h('div', { class: 'top' }, ib('back', () => history.back()), h('h1', {}, 'Cola'), h('span')),
     cur() ? [h('div', { class: 'sec' }, h('h2', {}, 'Sonando')), songRow(cur(), () => [cur()], 0, {})] : null,
     h('div', { class: 'sec' }, h('h2', {}, 'A continuación'), up.length ? h('a', { on: { click: () => { Q.list = Q.list.slice(0, Q.pos + 1); render(); } } }, 'Vaciar') : null),
-    up.length ? up.slice(0, 200).map((s, i) => songRow(s, () => Q.list, Q.pos + 1 + i, { name: Q.ctx })) : h('div', { class: 'empty' }, 'No hay más canciones en la cola.'));
+    up.length ? up.slice(0, 200).map((s, i) => songRow(s, () => Q.list, Q.pos + 1 + i, { name: Q.ctx, queue: true })) : h('div', { class: 'empty' }, 'No hay más canciones en la cola.'));
 }
 function viewSettings() {
   const info = h('div', { class: 'note' }, 'Calculando almacenamiento…');
@@ -570,39 +730,76 @@ function viewSettings() {
   const imp = h('input', { type: 'file', accept: 'application/json', style: 'display:none', on: { change: async e => { try { const j = JSON.parse(await e.target.files[0].text()); ST.fav = new Set(j.fav || []); ST.pls = j.pls || []; saveFav(); savePls(); toast('Respaldo importado'); render(); } catch { toast('Archivo no válido'); } } } });
   return h('div', { class: 'view' }, h('div', { class: 'top' }, ib('back', () => history.back()), h('h1', {}, 'Ajustes'), h('span')),
     h('div', { class: 'sec' }, h('h2', {}, 'Cuenta de Google')),
-    h('p', { class: 'note' }, ST.cfg.demo ? 'Modo demostración.' : 'La app solo tiene permiso de lectura sobre tu Drive. Tu sesión se guarda solo en este teléfono.'),
-    h('button', { class: 'btn', on: { click: () => loginRedirect('select_account') } }, 'Reconectar / cambiar cuenta'),
-    h('button', { class: 'btn sec2', on: { click: () => { LS.del('tok'); TOK = null; toast('Sesión cerrada'); } } }, 'Cerrar sesión'),
+    h('p', { class: 'note' }, ST.cfg.demo ? 'Modo demostración.' : (TOK && TOK.r ? 'Sesión permanente activa: se renueva sola. ' : permanent() ? 'Falta entrar con Google para activar la sesión permanente. ' : 'Sesión de 1 hora: agrega el secreto del cliente para que no caduque. ') + 'La app solo tiene permiso de lectura sobre tu Drive y todo se guarda solo en este teléfono.'),
+    !permanent() && !ST.cfg.demo && h('button', { class: 'btn', on: { click: () => { const v = ask('Pega el secreto del cliente (empieza con GOCSPX-)'); if (!v) return; saveCfg({ ...ST.cfg, secret: v }); loginRedirect(); } } }, 'Activar sesión permanente'),
+    h('button', { class: permanent() ? 'btn' : 'btn sec2', on: { click: () => loginRedirect('select_account consent') } }, 'Reconectar / cambiar cuenta'),
+    h('button', { class: 'btn sec2', on: { click: () => { setTok(null); toast('Sesión cerrada'); } } }, 'Cerrar sesión'),
+    h('div', { class: 'sec' }, h('h2', {}, 'Enlace de configuración')),
+    h('p', { class: 'note' }, 'Guárdalo en tus Notas: si algún día la app se borra o cambias de teléfono, ábrelo y queda configurada sin escribir nada. Contiene tu secreto: no lo compartas.'),
+    h('button', { class: 'btn sec2', on: { click: async () => { const l = confLink(); try { await navigator.clipboard.writeText(l); toast('Enlace copiado'); } catch { ask('Copia este enlace', l); } } } }, 'Copiar enlace de configuración'),
+    h('div', { class: 'sec' }, h('h2', {}, 'Reproducción')),
+    h('p', { class: 'note' }, canStream() ? 'Las canciones empiezan a sonar mientras se cargan.' : 'Cada canción se descarga completa antes de sonar' + (navigator.serviceWorker && navigator.serviceWorker.controller ? '.' : ' (cierra y vuelve a abrir la app para activar la carga rápida).')),
+    h('button', { class: 'btn sec2', on: { click: () => { saveCfg({ ...ST.cfg, noStream: !ST.cfg.noStream }); noStream = 0; render(); } } }, ST.cfg.noStream ? 'Activar carga rápida' : 'Desactivar carga rápida (si alguna canción falla)'),
     h('div', { class: 'sec' }, h('h2', {}, 'Carpeta de música')),
     h('p', { class: 'note' }, 'Carpeta actual: ' + (ST.cfg.folderId || '—') + ' · ' + LIB.songs.length + ' canciones (' + (LIB.source === 'drive' ? 'actualizado ahora' : 'copia guardada') + ')'),
     h('button', { class: 'btn', on: { click: async () => { try { toast('Actualizando…'); const n = await loadFromDrive(); toast(n + ' canciones en tu carpeta'); render(); } catch (e) { toast('No se pudo actualizar: ' + e.message); } } } }, 'Actualizar biblioteca'),
-    h('button', { class: 'btn sec2', on: { click: () => { LS.set('cfg', { ...ST.cfg, folderId: '' }); location.hash = ''; location.reload(); } } }, 'Cambiar carpeta'),
+    h('button', { class: 'btn sec2', on: { click: () => { saveCfg({ ...ST.cfg, folderId: '' }); location.hash = ''; location.reload(); } } }, 'Cambiar carpeta'),
     h('div', { class: 'sec' }, h('h2', {}, 'Almacenamiento')), info,
     h('button', { class: 'btn sec2', on: { click: async () => { if (!confirm('¿Borrar todas las canciones descargadas?')) return; await idb.clear(); ST.off.clear(); ST.offsz = {}; LS.set('offsz', {}); toast('Descargas borradas'); render(); } } }, 'Borrar descargas'),
     h('div', { class: 'sec' }, h('h2', {}, 'Respaldo')),
     h('p', { class: 'note' }, 'Guarda tus playlists y favoritas en un archivo, por si cambias de teléfono.'),
     h('button', { class: 'btn sec2', on: { click: exp } }, 'Exportar'), h('button', { class: 'btn sec2', on: { click: () => imp.click() } }, 'Importar'), imp);
 }
+const confLink = () => REDIR + '#conf=' + b64u(new TextEncoder().encode(JSON.stringify({ c: ST.cfg.clientId, s: ST.cfg.secret || '', f: ST.cfg.folderId })));
+function readConf(str) { try { const b = atob(str.replace(/-/g, '+').replace(/_/g, '/')); const j = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0)))); return j.c && j.f ? j : null; } catch { return null; } }
+const folderIdFrom = v => { const m = v.match(/folders\/([\w-]+)/) || v.match(/[?&]id=([\w-]+)/) || (v.trim().match(/^[\w-]{20,}$/) && [0, v.trim()]); return m ? m[1] : ''; };
 function viewSetup(msg) {
   const cid = h('input', { type: 'text', placeholder: '123456789-abc….apps.googleusercontent.com', value: ST.cfg.clientId || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  const sec = h('input', { type: 'text', placeholder: 'GOCSPX-…', value: ST.cfg.secret || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
   const fol = h('input', { type: 'text', placeholder: 'https://drive.google.com/drive/folders/…', value: ST.cfg.folderId ? 'https://drive.google.com/drive/folders/' + ST.cfg.folderId : '', autocapitalize: 'off', autocomplete: 'off' });
   return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Conecta tu Drive')),
-    h('p', { class: 'note' }, 'Esta app lee tu música directamente de tu Google Drive y te deja descargarla al teléfono. Necesitas tu “ID de cliente” de Google (se crea una vez; la guía paso a paso viene con la app) y el enlace de la carpeta donde está tu música.'),
+    h('p', { class: 'note' }, 'Esta app lee tu música directamente de tu Google Drive y te deja descargarla al teléfono. Se configura una sola vez: la app lo guarda en este teléfono.'),
     msg && h('p', { style: 'color:#ff8a80' }, msg),
     h('label', { class: 'field' }, h('span', {}, 'ID de cliente de Google'), cid),
+    h('label', { class: 'field' }, h('span', {}, 'Secreto del cliente (para que la sesión no caduque)'), sec),
     h('label', { class: 'field' }, h('span', {}, 'Enlace de tu carpeta de música en Drive'), fol),
     h('button', { class: 'btn', on: { click: () => {
-      const m = fol.value.match(/folders\/([\w-]+)/) || fol.value.match(/[?&]id=([\w-]+)/) || (fol.value.trim().match(/^[\w-]{20,}$/) && [0, fol.value.trim()]);
-      if (!cid.value.trim() || !m) return toast('Falta el ID de cliente o el enlace de la carpeta');
-      LS.set('cfg', { ...ST.cfg, clientId: cid.value.trim(), folderId: m[1] }); LS.del('tok'); location.hash = ''; location.reload();
+      const f = folderIdFrom(fol.value);
+      if (!cid.value.trim() || !f) return toast('Falta el ID de cliente o el enlace de la carpeta');
+      saveCfg({ ...ST.cfg, clientId: cid.value.trim(), secret: sec.value.trim(), folderId: f }); setTok(null);
+      loginRedirect();
     } } }, 'Guardar y conectar'),
-    h('button', { class: 'btn sec2', on: { click: () => { LS.set('cfg', { clientId: 'demo', folderId: 'demo', demo: true, apiBase: location.origin + '/mock/drive/v3' }); location.reload(); } }, style: ST.cfg.allowDemo ? '' : 'display:none' }, 'Probar demo'));
+    h('p', { class: 'note' }, 'Si ya tienes tu «enlace de configuración», solo ábrelo en este teléfono y todo se llena solo.'),
+    h('button', { class: 'btn sec2', on: { click: () => { saveCfg({ clientId: 'demo', folderId: 'demo', demo: true, apiBase: location.origin + '/mock/drive/v3' }); location.reload(); } }, style: ST.cfg.allowDemo ? '' : 'display:none' }, 'Probar demo'));
+}
+// Pantalla para entrar a Google. Nunca se redirige sola: en iPhone eso sacaba de la app.
+function viewLogin(msg) {
+  const code = h('input', { type: 'text', placeholder: 'Pega aquí el código', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Mi Música'), ib('gear', () => go('/settings'), '', 'Ajustes')),
+    h('p', { class: 'note' }, permanent() ? 'Entra con tu cuenta de Google una vez; después la sesión se mantiene abierta en este teléfono.' : 'Entra con tu cuenta de Google para cargar tu música.'),
+    msg && h('p', { style: 'color:#ff8a80' }, msg),
+    h('button', { class: 'btn', on: { click: () => loginRedirect() } }, 'Entrar con Google'),
+    permanent() && [
+      h('div', { class: 'sec' }, h('h2', {}, '¿Google te dejó en Safari?')),
+      h('p', { class: 'note' }, 'Si al terminar de entrar Google te mostró un código fuera de la app, cópialo, vuelve aquí y pégalo:'),
+      h('label', { class: 'field' }, code),
+      h('button', { class: 'btn sec2', on: { click: async () => { const c = code.value.trim(); if (!c) return toast('Pega el código primero'); try { toast('Conectando…'); await exchangeCode(c); boot(); } catch (e) { toast('Ese código no sirvió (' + e.message + '). Vuelve a entrar con Google.'); } } } }, 'Usar código')]);
+}
+// Google regresó a un navegador donde la app no estaba configurada (pasa en iPhone): mostrar el código.
+function viewCodeOut(code) {
+  const box = h('input', { type: 'text', value: code, readonly: true });
+  return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Ya casi')),
+    h('p', { class: 'note' }, 'Google te regresó aquí, fuera de la app. Copia este código, abre Mi Música desde su ícono en la pantalla de inicio y pégalo en «¿Google te dejó en Safari?». El código sirve unos minutos.'),
+    h('label', { class: 'field' }, box),
+    h('button', { class: 'btn', on: { click: async () => { try { await navigator.clipboard.writeText(code); toast('Código copiado'); } catch { box.select(); toast('Selecciónalo y cópialo'); } } } }, 'Copiar código'));
 }
 const NEEDS = ['/', '/home', '/search', '/lib', '/dl'];
 function render() {
   const raw = (location.hash.slice(1) || '/home'); const parts = raw.split('/').filter(Boolean).map(decodeURIComponent);
   const r = '/' + (parts[0] || 'home'); let v;
+  if (LIB.codeOut) { main.replaceChildren(viewCodeOut(LIB.codeOut)); return; }
   if (!ST.cfg.folderId || !ST.cfg.clientId) { main.replaceChildren(viewSetup()); tabsUI(); syncUI(); return; }
+  if (LIB.login && !LIB.songs.length && r !== '/settings') { main.replaceChildren(viewLogin(LIB.error)); tabsUI(); syncUI(); return; }
   const empty = !LIB.songs.length && r !== '/settings';
   if (empty) { v = h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Mi Música'), ib('gear', () => go('/settings'))), h('div', { class: 'empty' }, LIB.loading ? 'Cargando tu música desde Drive…' : (LIB.error || 'No hay canciones todavía.')), LIB.error ? h('button', { class: 'btn', on: { click: boot } }, 'Reintentar') : null); }
   else switch (r) {
@@ -619,6 +816,7 @@ function render() {
     case '/c': v = viewCategory(parts[1], parts[2]); break;
     case '/artist': v = collView({ title: parts[1], kicker: 'Artista', songs: LIB.songs.filter(s => s.a === parts[1]), subField: 'g', hue: hash(parts[1]) % 360, icon: 'user' }); break;
     case '/pl': v = viewPlaylist(parts[1]); break;
+    case '/f': v = viewFolders(parts); break;
     default: v = viewHome();
   }
   main.replaceChildren(v); tabsUI(); syncUI();
@@ -627,7 +825,7 @@ let lastRoute = '';
 function onRoute() { const k = location.hash; if (k !== lastRoute) { main.scrollTop = 0; } lastRoute = k; render(); }
 function tabsUI() {
   const r = '/' + ((location.hash.slice(1) || '/home').split('/')[1] || 'home');
-  const t = [['home', 'Inicio', '/home', ['/home']], ['search', 'Buscar', '/search', ['/search']], ['lib', 'Tu biblioteca', '/lib', ['/lib', '/fav', '/pl', '/artists', '/all', '/artist']], ['dl', 'Descargas', '/dl', ['/dl']]];
+  const t = [['home', 'Inicio', '/home', ['/home']], ['search', 'Buscar', '/search', ['/search']], ['folder', 'Carpetas', '/f', ['/f']], ['lib', 'Tu biblioteca', '/lib', ['/lib', '/fav', '/pl', '/artists', '/all', '/artist']], ['dl', 'Descargas', '/dl', ['/dl']]];
   $('#tabs').replaceChildren(...t.map(([i, l, to, set]) => h('button', { class: set.includes(r) ? 'on' : '', on: { click: () => go(to) } }, ic(i), l)));
 }
 
@@ -639,7 +837,7 @@ function syncUI() {
   mini.classList.add('show');
   mini.style.background = `hsl(${hash(s.a) % 360} 30% 24%)`;
   mini.replaceChildren(cover(s), h('div', { class: 't', on: { click: openNow } }, h('b', {}, s.t), h('span', {}, s.a)),
-    ib(ST.fav.has(s.k) ? 'heartf' : 'heart', () => toggleFav(s), ST.fav.has(s.k) ? 'fav' : ''), ib(playing ? 'pause' : 'play', toggle, '', playing ? 'Pausa' : 'Reproducir'), h('div', { class: 'bar' }, h('i')));
+    ib(ST.fav.has(s.k) ? 'heartf' : 'heart', () => toggleFav(s), ST.fav.has(s.k) ? 'fav' : ''), LOADING === s.k ? spinBtn() : ib(playing ? 'pause' : 'play', toggle, '', playing ? 'Pausa' : 'Reproducir'), h('div', { class: 'bar' }, h('i')));
   mini.querySelector('.fav') && (mini.querySelector('.fav').style.color = 'var(--g)');
   mini.querySelector('.cv').addEventListener('click', openNow);
   if (now.classList.contains('show')) drawNow();
@@ -660,7 +858,7 @@ function drawNow() {
     h('div', { class: 'cv art' }, ...[cover(s).childNodes].flatMap(n => [...n])),
     h('div', { class: 'ti' }, h('div', {}, h('h2', {}, s.t), h('p', {}, s.a)), ib(fav ? 'heartf' : 'heart', () => toggleFav(s), fav ? 'fav' : '', 'Favorita')),
     seek, h('div', { class: 'times' }, h('span', { class: 't1' }, fmt(AU.currentTime)), h('span', { class: 't2' }, fmt(d))),
-    h('div', { class: 'ctl' }, ib('shuffle', toggleShuffle, ST.opt.shuffle ? 'on' : '', 'Aleatorio'), ib('prev', prev, '', 'Anterior'), ib(playing ? 'pause' : 'play', toggle, 'big', playing ? 'Pausa' : 'Reproducir'), ib('next', () => next(), '', 'Siguiente'), ib(ST.opt.repeat === 2 ? 'repeat1' : 'repeat', cycleRepeat, ST.opt.repeat ? 'on' : '', 'Repetir')),
+    h('div', { class: 'ctl' }, ib('shuffle', toggleShuffle, ST.opt.shuffle ? 'on' : '', 'Aleatorio'), ib('prev', prev, '', 'Anterior'), LOADING === s.k ? spinBtn('big') : ib(playing ? 'pause' : 'play', toggle, 'big', playing ? 'Pausa' : 'Reproducir'), ib('next', () => next(), '', 'Siguiente'), ib(ST.opt.repeat === 2 ? 'repeat1' : 'repeat', cycleRepeat, ST.opt.repeat ? 'on' : '', 'Repetir')),
     h('div', { class: 'extra' },
       ib('moon', () => sheet({ title: 'Temporizador', items: [{ label: 'Apagado', fn: () => setSleep(0) }, ...[15, 30, 45, 60].map(m => ({ label: m + ' minutos', fn: () => setSleep(m) })), { label: 'Al terminar esta canción', fn: () => setSleep('end') }] }), sleepEnd ? 'on' : '', 'Temporizador'),
       h('button', { class: 'ib' + (ST.opt.speed !== 1 ? ' on' : ''), style: 'font-size:14px;font-weight:700', on: { click: () => sheet({ title: 'Velocidad', items: [0.75, 1, 1.25, 1.5, 2].map(v => ({ label: v + 'x', on: ST.opt.speed === v, fn: () => { ST.opt.speed = v; AU.playbackRate = v; saveOpt(); syncUI(); } })) }) } }, ST.opt.speed + 'x'),
@@ -678,34 +876,52 @@ document.addEventListener('keydown', e => {
 
 /* ---------- arranque ---------- */
 async function boot() {
-  LIB.error = ''; LIB.loading = true;
-  const hash = parseHashToken();
-  if (hash && hash.tok) { TOK = hash.tok; LS.set('tok', TOK); history.replaceState(null, '', location.pathname); }
-  else if (hash && hash.err) { history.replaceState(null, '', location.pathname); LIB.error = 'Google rechazó el inicio de sesión (' + hash.err + '). Revisa que tu cuenta esté como usuario de prueba y que la URL de la app esté autorizada.'; }
+  LIB.error = ''; LIB.loading = true; LIB.login = false; LIB.codeOut = '';
+  // 1. Enlace de configuración (#conf=…): llena todo sin escribir.
+  const conf = location.hash.startsWith('#conf=') && readConf(location.hash.slice(6));
+  if (conf) { saveCfg({ ...ST.cfg, clientId: conf.c, secret: conf.s || '', folderId: conf.f }); history.replaceState(null, '', location.pathname); toast('Configuración guardada en este teléfono'); }
+  // 2. Si el iPhone borró localStorage, recuperar la copia de IndexedDB.
+  if (!ST.cfg.clientId) { const c = await idb.kget('cfg').catch(() => null); if (c && c.clientId) { ST.cfg = c; LS.set('cfg', c); } }
+  else idb.kput('cfg', ST.cfg).catch(() => {});
+  if (!TOK) { const t = await idb.kget('auth').catch(() => null); if (t) { TOK = t; LS.set('tok', t); } }
+  // 3. Regreso de Google.
+  const sp = new URLSearchParams(location.search);
+  if (sp.get('code') || sp.get('error')) {
+    history.replaceState(null, '', location.pathname);
+    if (sp.get('error')) LIB.error = 'Google rechazó el inicio de sesión (' + sp.get('error') + '). Revisa que tu cuenta esté como usuario de la app y que la URL esté autorizada.';
+    else {
+      const ver = LS.get('pkce', null) || await idb.kget('pkce').catch(() => null);
+      if (!ST.cfg.clientId || !ST.cfg.secret || !ver) { LIB.codeOut = sp.get('code'); LIB.loading = false; render(); return; }
+      try { await exchangeCode(sp.get('code')); } catch (e) { LIB.error = 'No se pudo completar el inicio de sesión: ' + e.message; }
+    }
+  }
+  const hs = parseHashToken();
+  if (hs && hs.tok) { setTok(hs.tok); history.replaceState(null, '', location.pathname); }
+  else if (hs && hs.err) { history.replaceState(null, '', location.pathname); LIB.error = 'Google rechazó el inicio de sesión (' + hs.err + '). Revisa que tu cuenta esté como usuario de la app y que la URL esté autorizada.'; }
   try { (await idb.keys()).forEach(k => ST.off.add(k)); } catch { }
   if (ST.cfg.demo) TOK = { a: 'demo', exp: Date.now() + 36e5 };
+  if (TOK) postSW({ auth: TOK });
   const haveSnap = loadSnapshot();
   if (haveSnap) { LIB.loading = false; restoreQ(); render(); }
   if (!ST.cfg.clientId || !ST.cfg.folderId) { LIB.loading = false; render(); return; }
-  if (LIB.error) { LIB.loading = false; render(); return; }
+  if (LIB.error) { LIB.loading = false; LIB.login = true; render(); return; }
   if (!navigator.onLine) { LIB.loading = false; if (!haveSnap) LIB.error = 'Sin conexión y sin copia guardada de tu biblioteca.'; render(); return; }
   render();
   try {
     if (!TOK || TOK.exp < Date.now() + 30000) {
       try { await refreshToken(); }
-      catch {
-        const last = LS.get('oauth_ts', 0);
-        if (Date.now() - last > 60000) return loginRedirect();
-        throw new Error('No se pudo iniciar sesión con Google');
-      }
+      catch { LIB.login = true; LIB.loading = false; render(); if (haveSnap) needLogin(); return; }
     }
-    await loadFromDrive(); LIB.loading = false; restoreQ(); render();
+    await loadFromDrive(); LIB.loading = false; if (!cur()) restoreQ(); render();
   } catch (e) {
     console.warn(e); LIB.loading = false;
-    if (!haveSnap) LIB.error = 'No se pudo cargar tu música: ' + e.message;
-    render(); if (haveSnap) toast('Usando la copia guardada de tu biblioteca');
+    if (e.message === 'login') LIB.login = true;
+    else if (!haveSnap) LIB.error = 'No se pudo cargar tu música: ' + e.message;
+    render(); if (haveSnap && e.message !== 'login') toast('Usando la copia guardada de tu biblioteca');
   }
 }
+navigator.serviceWorker && navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.auth && e.data.auth.a) { TOK = e.data.auth; LS.set('tok', TOK); } });
+navigator.serviceWorker && navigator.serviceWorker.addEventListener('controllerchange', () => { if (TOK) postSW({ auth: TOK }); });
 addEventListener('hashchange', onRoute);
 addEventListener('online', () => toast('Conexión recuperada'));
 addEventListener('offline', () => toast('Sin conexión: solo se oyen las canciones descargadas'));

@@ -111,6 +111,9 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border:0;border-radiu
 .ctl .ib{font-size:26px;width:48px;height:48px;color:#fff}
 .ctl .ib.on{color:var(--g)}
 .ctl .big{width:64px;height:64px;background:#fff;color:#000;font-size:32px}
+.ib.spin i{display:block;width:22px;height:22px;border:2.5px solid rgba(255,255,255,.28);border-top-color:#fff;border-radius:50%;animation:rot .75s linear infinite}
+.ctl .big.spin i{width:30px;height:30px;border-color:rgba(0,0,0,.18);border-top-color:#000}
+@keyframes rot{to{transform:rotate(360deg)}}
 .extra{display:flex;justify-content:space-between;color:var(--mut);margin-top:8px}
 .extra .ib{font-size:22px}
 .extra .ib.on{color:var(--g)}
