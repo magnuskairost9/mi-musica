@@ -196,9 +196,14 @@ const keepAlive = () => { if (TOK && TOK.r && permanent() && navigator.onLine &&
 setInterval(keepAlive, 60e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAlive(); });
 let loginToastShown = 0;
+// Reconectar: primero en silencio (Google regresa al instante si ya entraste); si pide algo, la normal.
+function reconnect() {
+  if (permanent()) return loginRedirect();
+  LS.set('quick_ts', Date.now()); loginRedirect('none');
+}
 function needLogin() {
   if (Date.now() - loginToastShown < 20000) return; loginToastShown = Date.now();
-  toast('Tu sesión de Google caducó', { label: 'Reconectar', fn: () => loginRedirect() }, 8000);
+  toast('Tu sesión de Google caducó', { label: 'Reconectar', fn: reconnect }, 8000);
 }
 async function dfetch(url, opt = {}) {
   await ensureToken();
@@ -734,12 +739,11 @@ function viewSettings() {
   const imp = h('input', { type: 'file', accept: 'application/json', style: 'display:none', on: { change: async e => { try { const j = JSON.parse(await e.target.files[0].text()); ST.fav = new Set(j.fav || []); ST.pls = j.pls || []; saveFav(); savePls(); toast('Respaldo importado'); render(); } catch { toast('Archivo no válido'); } } } });
   return h('div', { class: 'view' }, h('div', { class: 'top' }, ib('back', () => history.back()), h('h1', {}, 'Ajustes'), h('span')),
     h('div', { class: 'sec' }, h('h2', {}, 'Cuenta de Google')),
-    h('p', { class: 'note' }, ST.cfg.demo ? 'Modo demostración.' : (TOK && TOK.r ? 'Sesión permanente activa: se renueva sola. ' : permanent() ? 'Falta entrar con Google para activar la sesión permanente. ' : 'Sesión de 1 hora: agrega el secreto del cliente para que no caduque. ') + 'La app solo tiene permiso de lectura sobre tu Drive y todo se guarda solo en este teléfono.'),
-    !permanent() && !ST.cfg.demo && h('button', { class: 'btn', on: { click: () => { const v = ask('Pega el secreto del cliente (empieza con GOCSPX-)'); if (!v) return; saveCfg({ ...ST.cfg, secret: v }); loginRedirect(); } } }, 'Activar sesión permanente'),
+    h('p', { class: 'note' }, ST.cfg.demo ? 'Modo demostración.' : (TOK && TOK.r ? 'Sesión permanente activa: se renueva sola. ' : permanent() ? 'Falta entrar con Google para activar la sesión permanente. ' : 'Cuando la sesión caduca, la app te pide «Reconectar»: es un toque y no tienes que escribir nada. ') + 'La app solo tiene permiso de lectura sobre tu Drive y todo se guarda solo en este teléfono.'),
     h('button', { class: permanent() ? 'btn' : 'btn sec2', on: { click: () => loginRedirect('select_account consent') } }, 'Reconectar / cambiar cuenta'),
     h('button', { class: 'btn sec2', on: { click: () => { setTok(null); toast('Sesión cerrada'); } } }, 'Cerrar sesión'),
     h('div', { class: 'sec' }, h('h2', {}, 'Enlace de configuración')),
-    h('p', { class: 'note' }, 'Guárdalo en tus Notas: si algún día la app se borra o cambias de teléfono, ábrelo y queda configurada sin escribir nada. Contiene tu secreto: no lo compartas.'),
+    h('p', { class: 'note' }, 'Guárdalo en tus Notas: si algún día la app se borra o cambias de teléfono, ábrelo y queda configurada sin escribir nada. ' + (permanent() ? 'Contiene tu secreto: no lo compartas.' : 'No lo compartas.') + ''),
     h('button', { class: 'btn sec2', on: { click: async () => { const l = confLink(); try { await navigator.clipboard.writeText(l); toast('Enlace copiado'); } catch { ask('Copia este enlace', l); } } } }, 'Copiar enlace de configuración'),
     h('div', { class: 'sec' }, h('h2', {}, 'Reproducción')),
     h('p', { class: 'note' }, canStream() ? 'Las canciones empiezan a sonar mientras se cargan.' : 'Cada canción se descarga completa antes de sonar' + (navigator.serviceWorker && navigator.serviceWorker.controller ? '.' : ' (cierra y vuelve a abrir la app para activar la carga rápida).')),
@@ -759,18 +763,16 @@ function readConf(str) { try { const b = atob(str.replace(/-/g, '+').replace(/_/
 const folderIdFrom = v => { const m = v.match(/folders\/([\w-]+)/) || v.match(/[?&]id=([\w-]+)/) || (v.trim().match(/^[\w-]{20,}$/) && [0, v.trim()]); return m ? m[1] : ''; };
 function viewSetup(msg) {
   const cid = h('input', { type: 'text', placeholder: '123456789-abc….apps.googleusercontent.com', value: ST.cfg.clientId || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
-  const sec = h('input', { type: 'text', placeholder: 'GOCSPX-…', value: ST.cfg.secret || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
   const fol = h('input', { type: 'text', placeholder: 'https://drive.google.com/drive/folders/…', value: ST.cfg.folderId ? 'https://drive.google.com/drive/folders/' + ST.cfg.folderId : '', autocapitalize: 'off', autocomplete: 'off' });
   return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Conecta tu Drive')),
     h('p', { class: 'note' }, 'Esta app lee tu música directamente de tu Google Drive y te deja descargarla al teléfono. Se configura una sola vez: la app lo guarda en este teléfono.'),
     msg && h('p', { style: 'color:#ff8a80' }, msg),
     h('label', { class: 'field' }, h('span', {}, 'ID de cliente de Google'), cid),
-    h('label', { class: 'field' }, h('span', {}, 'Secreto del cliente (para que la sesión no caduque)'), sec),
     h('label', { class: 'field' }, h('span', {}, 'Enlace de tu carpeta de música en Drive'), fol),
     h('button', { class: 'btn', on: { click: () => {
       const f = folderIdFrom(fol.value);
       if (!cid.value.trim() || !f) return toast('Falta el ID de cliente o el enlace de la carpeta');
-      saveCfg({ ...ST.cfg, clientId: cid.value.trim(), secret: sec.value.trim(), folderId: f }); setTok(null);
+      saveCfg({ ...ST.cfg, clientId: cid.value.trim(), folderId: f }); setTok(null);
       loginRedirect();
     } } }, 'Guardar y conectar'),
     h('p', { class: 'note' }, 'Si ya tienes tu «enlace de configuración», solo ábrelo en este teléfono y todo se llena solo.'),
@@ -782,7 +784,7 @@ function viewLogin(msg) {
   return h('div', { class: 'view' }, h('div', { class: 'top' }, h('h1', {}, 'Mi Música'), ib('gear', () => go('/settings'), '', 'Ajustes')),
     h('p', { class: 'note' }, permanent() ? 'Entra con tu cuenta de Google una vez; después la sesión se mantiene abierta en este teléfono.' : 'Entra con tu cuenta de Google para cargar tu música.'),
     msg && h('p', { style: 'color:#ff8a80' }, msg),
-    h('button', { class: 'btn', on: { click: () => loginRedirect() } }, 'Entrar con Google'),
+    h('button', { class: 'btn', on: { click: reconnect } }, 'Entrar con Google'),
     permanent() && [
       h('div', { class: 'sec' }, h('h2', {}, '¿Google te dejó en Safari?')),
       h('p', { class: 'note' }, 'Si al terminar de entrar Google te mostró un código fuera de la app, cópialo, vuelve aquí y pégalo:'),
@@ -901,6 +903,7 @@ async function boot() {
   }
   const hs = parseHashToken();
   if (hs && hs.tok) { setTok(hs.tok); history.replaceState(null, '', location.pathname); }
+  else if (hs && hs.err && /required/.test(hs.err) && Date.now() - LS.get('quick_ts', 0) < 120000) { LS.del('quick_ts'); history.replaceState(null, '', location.pathname); return loginRedirect(); }
   else if (hs && hs.err) { history.replaceState(null, '', location.pathname); LIB.error = 'Google rechazó el inicio de sesión (' + hs.err + '). Revisa que tu cuenta esté como usuario de la app y que la URL esté autorizada.'; }
   try { (await idb.keys()).forEach(k => ST.off.add(k)); } catch { }
   if (ST.cfg.demo) TOK = { a: 'demo', exp: Date.now() + 36e5 };
